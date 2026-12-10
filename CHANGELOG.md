@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-10
+
+The synchronous and asynchronous iterators, file events, follower and command line
+retain their published names and signatures. Invalid counts and pacing settings
+are rejected before file reads. Poll intervals and timeouts must fit the platform
+wait limit. Argument errors no longer echo rejected values. A closed output reader
+exits quietly; an unrelated write failure exits 1.
+
 ## [0.2.0]
 
 ### Added

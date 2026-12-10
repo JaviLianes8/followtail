@@ -19,8 +19,10 @@ Paths = PathArg | Iterable[PathArg]
 
 def _as_paths(paths: Paths) -> list[str]:
     if isinstance(paths, (str, os.PathLike)):
-        return [os.fspath(paths)]
+        paths = [paths]
     result = [os.fspath(path) for path in paths]
+    if any(not isinstance(path, str) or "\x00" in path for path in result):
+        raise ValueError("paths must contain text filenames without a null character")
     if not result:
         raise ValueError("at least one path is required")
     return result
@@ -30,7 +32,7 @@ def _start(from_start: bool, lines: int | None) -> Start:
     if lines is None:
         return "start" if from_start else "end"
     if isinstance(lines, bool) or not isinstance(lines, int) or lines < 0:
-        raise ValueError(f"lines must be an int >= 0, got {lines!r}")
+        raise ValueError("lines must be a non-negative integer")
     if from_start:
         raise ValueError("pass either from_start or lines, not both")
     return lines
@@ -46,17 +48,17 @@ def _options(
     max_line: int | None,
 ) -> WatchOptions:
     if by not in ("name", "descriptor"):
-        raise ValueError(f"by must be 'name' or 'descriptor', got {by!r}")
+        raise ValueError("by must be 'name' or 'descriptor'")
     if partial not in ("wait", "flush"):
-        raise ValueError(f"partial must be 'wait' or 'flush', got {partial!r}")
-    if max_line is not None and (isinstance(max_line, bool) or max_line < 4):
+        raise ValueError("partial must be 'wait' or 'flush'")
+    if max_line is not None and (type(max_line) is not int or max_line < 4):
         # Four bytes is the longest UTF-8 character, so a cut always fits one whole.
-        raise ValueError(f"max_line must be >= 4, got {max_line!r}")
+        raise ValueError("max_line must be >= 4 and an integer")
     check_encoding(encoding)
     try:
         codecs.lookup_error(errors)
     except LookupError:
-        raise ValueError(f"unknown error handler: {errors!r}") from None
+        raise ValueError("unknown error handler") from None
     return WatchOptions(by, retry, partial, start, encoding, errors, max_line)
 
 
@@ -71,9 +73,14 @@ class Follower:
     Arguments mean the same as in :func:`followtail.follow_events`. Use it as a context
     manager, or call :meth:`close`, to release the file descriptors it holds.
 
-    >>> with Follower("app.log", lines=10) as follower:  # doctest: +SKIP
-    ...     for event in follower.poll():
-    ...         print(event)
+    >>> from pathlib import Path
+    >>> from tempfile import TemporaryDirectory
+    >>> with TemporaryDirectory() as work:
+    ...     path = Path(work) / "sample.txt"
+    ...     _ = path.write_bytes(b"one\\ntwo\\n")
+    ...     with Follower(path, lines=1) as follower:
+    ...         print(len(follower.poll()))
+    1
     """
 
     def __init__(

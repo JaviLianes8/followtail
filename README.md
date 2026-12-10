@@ -3,6 +3,8 @@
 Follow a growing text file like `tail -F`, surviving log rotation, yielding new complete
 lines. Typed, zero dependencies, sync and async, with a command line tool.
 
+The API reads ordinary, seekable files, not stdin or named pipes.
+
 ## Install
 
 ```
@@ -21,11 +23,11 @@ for line in follow("/var/log/app.log"):
 
 `follow` yields a line only once its newline has arrived, so a half written record is
 held until it is complete. It keeps one descriptor open and checks the name on every
-poll, so it survives every rotation style logrotate performs:
+poll. Changes visible at the next poll are handled as follows:
 
 - **create** (rename, then a new file under the name): the old file is read to its
   end first, then the new one from its first byte. Nothing appended just before the
-  rotation is lost.
+  rotation is lost while the old descriptor is still being drained.
 - **copytruncate** (the file is copied, then truncated in place): the shrink is
   detected and reading resumes from the start.
 - **deletion and recreation**: the follower waits for the name to come back, then
@@ -140,18 +142,17 @@ that instant may fail once.
 
 ## Why
 
-Tailing a log in Python usually means shelling out to `tail -f` or reaching for
-[`tailer`](https://pypi.org/project/tailer/), which has had no release since 2015,
-and ships no type hints. followtail behaves like GNU `tail -F` (its tests run both on
-the same files and compare the output byte for byte and the notices word for word),
-loses nothing across a create rotation, works the same on Windows, and is
-`mypy --strict` clean.
+Use GNU `tail` when you only need terminal output. Use followtail to receive
+typed rotation and line events in Python without launching a process. The test
+suite compares GNU polling and inotify output against the same append, truncate
+and rename scenarios. Neither tool can reconstruct data lost between polls.
 
-More recipes and the exact semantics: [GUIDE.md](GUIDE.md).
+More recipes and the exact semantics: [Guide](https://github.com/JaviLianes8/followtail/blob/main/GUIDE.md).
+[Changelog](https://github.com/JaviLianes8/followtail/blob/main/CHANGELOG.md).
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/JaviLianes8/followtail/blob/main/LICENSE).
 
 ## Links
 

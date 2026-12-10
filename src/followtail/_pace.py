@@ -9,7 +9,11 @@ from typing import Protocol
 
 
 class SupportsIsSet(Protocol):
-    """Anything with ``is_set()``, such as ``threading.Event`` or ``asyncio.Event``."""
+    """Anything with ``is_set()``, such as ``threading.Event`` or ``asyncio.Event``.
+
+    >>> threading.Event().is_set()
+    False
+    """
 
     def is_set(self) -> bool: ...
 
@@ -32,8 +36,8 @@ class Pacer:
         _non_negative("poll", poll)
         if timeout is not None:
             _non_negative("timeout", timeout)
-        if max_idle is not None and (isinstance(max_idle, bool) or max_idle < 0):
-            raise ValueError(f"max_idle must be >= 0, got {max_idle!r}")
+        if max_idle is not None and (type(max_idle) is not int or max_idle < 0):
+            raise ValueError("max_idle must be a non-negative integer")
         if stop is not None and not hasattr(stop, "is_set") and not callable(stop):
             raise TypeError("stop must have is_set() or be callable")
         self._poll = poll
@@ -80,6 +84,6 @@ def _is_set(stop: StopSignal) -> bool:
 
 def _non_negative(name: str, value: float) -> None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise TypeError(f"{name} must be a number, got {value!r}")
-    if math.isnan(value) or value < 0:
-        raise ValueError(f"{name} must be >= 0, got {value!r}")
+        raise TypeError(f"{name} must be a number")
+    if not 0 <= value <= threading.TIMEOUT_MAX or not math.isfinite(value):
+        raise ValueError(f"{name} must be finite and within the platform wait limit")

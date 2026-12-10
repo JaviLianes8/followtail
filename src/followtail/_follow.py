@@ -71,13 +71,22 @@ def follow_events(
     ``threading.Event``). It ends after ``max_idle`` idle polls in a row, once ``stop``
     is set, or once ``timeout`` seconds have passed on ``clock``; a final poll always
     runs before it ends on a stop or timeout. Otherwise it never ends. Closing the
-    generator (or leaving a ``for`` loop) releases the file descriptors.
+    generator releases the file descriptors.
 
     Raises ``ValueError`` or ``TypeError`` for invalid settings and
     ``IsADirectoryError`` for a path that is a directory, both when called. While
     iterating, an ``OSError`` other than the conditions reported as :class:`Missing`
     propagates, and so does ``UnicodeDecodeError`` with ``errors="strict"``, after the
     lines read before the bad one have been yielded.
+
+    >>> from pathlib import Path
+    >>> from tempfile import TemporaryDirectory
+    >>> with TemporaryDirectory() as work:
+    ...     path = Path(work) / "sample.txt"
+    ...     _ = path.write_bytes(b"one\\ntwo\\n")
+    ...     events = follow_events(path, from_start=True, max_idle=1)
+    ...     [e.text for e in events if isinstance(e, Line)]
+    ['one', 'two']
     """
     follower = Follower(
         paths,
@@ -146,8 +155,13 @@ def follow(
     cut short by a rotation, truncation or deletion) is yielded like any line; use
     :func:`follow_events` and ``Line.complete`` to tell them apart.
 
-    >>> for line in follow("/var/log/app.log", lines=10):  # doctest: +SKIP
-    ...     print(line)
+    >>> from pathlib import Path
+    >>> from tempfile import TemporaryDirectory
+    >>> with TemporaryDirectory() as work:
+    ...     path = Path(work) / "sample.txt"
+    ...     _ = path.write_bytes(b"one\\ntwo\\n")
+    ...     list(follow(path, from_start=True, max_idle=1, poll=0))
+    ['one', 'two']
     """
     events = follow_events(
         path,

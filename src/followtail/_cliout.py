@@ -7,6 +7,7 @@ import sys
 from typing import TextIO
 
 from ._events import Appeared, Event, Line, Missing, Rotated, Truncated
+from ._output import flush_output, write_output
 from ._watch import IS_A_DIRECTORY
 
 PROG = "followtail"
@@ -38,18 +39,18 @@ class Printer:
         if not self._headers or path == self._current:
             return
         gap = "" if self._first else "\n"
-        self._out.write(f"{gap}==> {path} <==\n")
+        write_output(self._out, f"{gap}==> {path} <==\n")
         self._current = path
         self._first = False
 
     def line(self, path: str, text: str, complete: bool = True) -> None:
         """Print one line of ``path``; a fragment is printed without a newline."""
         self.header(path)
-        self._out.write(text + ("\n" if complete else ""))
+        write_output(self._out, text + ("\n" if complete else ""))
 
     def flush(self) -> None:
         """Flush stdout so a reader at the other end of a pipe sees each line."""
-        self._out.flush()
+        flush_output(self._out)
 
     def opened(self, path: str) -> None:
         """Record that ``path`` was read once, so a later loss reads as inaccessible."""

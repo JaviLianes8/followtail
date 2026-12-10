@@ -12,6 +12,9 @@ class Line:
     ``complete`` is ``False`` for a fragment emitted without its newline: the rest of a
     file that was rotated, truncated or deleted mid line, a fragment flushed by
     ``partial="flush"``, or a slice cut by ``max_line``.
+
+    >>> Line("sample", "hello").complete
+    True
     """
 
     path: str
@@ -25,6 +28,9 @@ class Truncated:
 
     This is what ``logrotate``'s ``copytruncate`` mode, ``: > file`` and opening the
     file with ``"w"`` look like to a follower.
+
+    >>> Truncated("sample").path
+    'sample'
     """
 
     path: str
@@ -36,6 +42,9 @@ class Rotated:
 
     The old file was read to its end before this event; the new one is read from its
     first byte. Only reported when following by name.
+
+    >>> Rotated("sample").path
+    'sample'
     """
 
     path: str
@@ -51,6 +60,9 @@ class Missing:
     checked and :class:`Appeared` follows once it can be read; a reason change is
     reported again. With ``retry=False``, and always for a directory, the path is
     dropped.
+
+    >>> Missing("sample").reason
+    'No such file or directory'
     """
 
     path: str
@@ -59,7 +71,10 @@ class Missing:
 
 @dataclass(frozen=True, slots=True)
 class Appeared:
-    """``path`` exists again after a :class:`Missing`; it is read from its first byte."""
+    """``path`` exists again after a :class:`Missing`; it is read from its first byte.
+    >>> Appeared("sample").path
+    'sample'
+    """
 
     path: str
 

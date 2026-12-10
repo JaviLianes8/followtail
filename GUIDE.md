@@ -4,6 +4,7 @@ Exact semantics and recipes. The README has the short version.
 
 ## How a file is followed
 
+Use ordinary, seekable files. Named pipes, devices and sockets are not supported.
 Each followed path keeps one open descriptor and a read position. Every poll:
 
 1. If no descriptor is held, try to open the path. A file that exists when following
@@ -16,8 +17,9 @@ Each followed path keeps one open descriptor and a read position. Every poll:
    directory when following starts raises `IsADirectoryError` at once.
 2. If the file is now shorter than the read position, it was truncated: a pending
    fragment is emitted, `Truncated` is reported and reading restarts at byte 0.
-3. Read what was appended, at most 1 MiB per file per poll, so replaying a huge file
-   never loads it at once (the next poll follows immediately while data is pending).
+3. Read what was appended, at most 1 MiB per file per poll, for normal polling (the next poll follows
+   immediately while data is pending). Draining an old file during rotation is not
+   subject to that budget.
 4. With `by="name"`, check the name. If it now leads to a different file (another
    device and inode pair) the old file is read to its end, its pending fragment is
    emitted, `Rotated` is reported and the new file is read from its first byte. If the
@@ -79,6 +81,8 @@ do not control, pass `errors="replace"` (the command line default) or
 
 ## Ending the iteration
 
+- `poll` and `timeout`: finite, non-negative durations no greater than the platform
+  wait limit (`threading.TIMEOUT_MAX`).
 - `max_idle=N`: stop after N polls in a row that found nothing.
 - `stop`: a `threading.Event`, an `asyncio.Event` or any callable returning a bool. A
   `threading.Event` is also used for the wait, so setting it wakes the follower at once.
@@ -86,8 +90,8 @@ do not control, pass `errors="replace"` (the command line default) or
   wait is cut short so it never sleeps past the deadline.
 
 On a stop or a timeout one final poll runs, so lines written just before are delivered.
-Breaking out of a `for` loop, or calling `close()` on the generator, releases the
-descriptors. An async generator left early is only finalized later by the event loop;
+Calling `close()` on the generator releases the descriptors. Breaking a loop
+does not close a generator that the caller still references. An async generator left early is only finalized later by the event loop;
 use `async with contextlib.aclosing(afollow(...)) as lines:` to release them at once.
 
 ## Recipes

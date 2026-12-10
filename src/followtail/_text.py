@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import codecs
-
 
 def check_encoding(encoding: str) -> None:
     """Reject unknown encodings and those where a newline is not the byte ``\\n``.
@@ -12,11 +10,12 @@ def check_encoding(encoding: str) -> None:
     that are ASCII compatible at the newline (UTF-8, Latin-1, cp1252, ...).
     """
     try:
-        codecs.lookup(encoding)
-    except LookupError:
-        raise ValueError(f"unknown encoding: {encoding!r}") from None
-    if "\n".encode(encoding) != b"\n" or "\r".encode(encoding) != b"\r":
-        raise ValueError(f"encoding {encoding!r} does not encode a newline as the byte \\n")
+        newline = "\n".encode(encoding)
+        carriage = "\r".encode(encoding)
+    except (LookupError, UnicodeError):
+        raise ValueError("unknown encoding") from None
+    if newline != b"\n" or carriage != b"\r":
+        raise ValueError("encoding does not encode a newline as the byte \\n")
 
 
 def split_lines(data: bytes) -> tuple[list[bytes], bytes]:
