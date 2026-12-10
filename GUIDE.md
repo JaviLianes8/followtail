@@ -242,5 +242,6 @@ follows `app.log` by descriptor.
   in the tested GNU polling and inotify scenarios agrees, but followtail reads
   text rather than copying bytes verbatim. It decodes input and removes the
   carriage return of a CRLF terminator; GNU `tail` preserves those input bytes.
-- Exit status: 0, 1 on any error (usage included), 130 on Ctrl+C. A closed output pipe
-  ends the tool quietly with 0.
+- Exit status: 0 on success, 1 on usage or unrecovered errors, 130 on Ctrl+C. A closed
+  output pipe ends quietly with 0. With retry enabled, reaching the timeout can
+  still return 0 after warnings about files that could not be opened.

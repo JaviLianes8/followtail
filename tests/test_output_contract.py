@@ -138,3 +138,22 @@ def test_unavailable_stream_does_not_fall_back(
     assert b"Traceback" not in run.stderr
     if stream == "stderr":
         assert run.stderr == b""
+
+
+@pytest.mark.parametrize(("opts", "status"), [([], 1), (["-F", "--timeout", "0"], 0)])
+@pytest.mark.parametrize("filename", ["x/" * 1000 + "not-shown", "missing\nother"])
+def test_missing_path_diagnostic_is_bounded_and_one_line(
+    tmp_path: Path, opts: list[str], status: int, filename: str
+) -> None:
+    argv = [sys.executable, "-I", "-c", START + EXIT, PKG, *opts, filename]
+    run = subprocess.run(argv, cwd=tmp_path, capture_output=True, timeout=15)
+    if os.name == "nt" and "\n" in filename and opts:
+        assert (run.returncode, run.stdout) == (1, b"")
+        assert b"missing\nother" not in run.stderr and len(run.stderr.splitlines()) == 1
+        return
+    assert (run.returncode, run.stdout) == (status, b"")
+    assert b"cannot open" in run.stderr
+    assert b"not-shown" not in run.stderr and len(run.stderr) < 280
+    assert len(run.stderr.splitlines()) == 1
+    if "\n" in filename:
+        assert b"missing\\nother" in run.stderr

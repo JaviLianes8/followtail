@@ -134,7 +134,8 @@ filenames, not between two filenames. Output and notices on stderr follow GNU `t
 truncated`, `has been replaced;  following new file`, `has become inaccessible`, `has
 appeared`, directories reported and skipped). A line still being written is shown once
 it has been idle for one interval, as `tail` shows it at once; `--partial wait` prints
-only complete lines. Exit status is 1 on errors, 130 on Ctrl+C; a closed pipe
+only complete lines. Usage or unrecovered errors return 1, and Ctrl+C returns 130. Retrying until
+a timeout can return 0 after warnings. A closed pipe
 (`| head`) ends it quietly.
 
 ## Windows

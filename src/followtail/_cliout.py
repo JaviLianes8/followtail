@@ -21,6 +21,13 @@ def warn(message: str) -> None:
     flush_output(sys.stderr)
 
 
+def display_path(path: str) -> str:
+    """Keep a diagnostic on one line without printing the tail of a long operand."""
+    prefix = path[:120]
+    excerpt = "".join(char if char.isprintable() else ascii(char)[1:-1] for char in prefix)
+    return excerpt + ("..." if len(path) > len(prefix) else "")
+
+
 def is_directory(path: str) -> bool:
     """True for a directory, which GNU ``tail`` reports and skips."""
     return os.path.isdir(path)
@@ -63,9 +70,9 @@ class Printer:
         """Report a directory operand the way GNU ``tail`` does."""
         self.header(path)
         self.failed.add(path)
-        warn(f"error reading '{path}': {IS_A_DIRECTORY}")
+        warn(f"error reading '{display_path(path)}': {IS_A_DIRECTORY}")
         if following:
-            warn(f"{path}: cannot follow end of this type of file")
+            warn(f"{display_path(path)}: cannot follow end of this type of file")
 
     def event(self, event: Event) -> None:
         """Print a line, or the GNU ``tail`` notice for any other event."""
@@ -78,13 +85,13 @@ class Printer:
             if event.reason == IS_A_DIRECTORY:
                 self.directory(path, following=True)
             elif path in self._opened:
-                warn(f"'{path}' has become inaccessible: {event.reason}")
+                warn(f"'{display_path(path)}' has become inaccessible: {event.reason}")
             else:
-                warn(f"cannot open '{path}' for reading: {event.reason}")
+                warn(f"cannot open '{display_path(path)}' for reading: {event.reason}")
         elif isinstance(event, Appeared):
             self._opened.add(path)
-            warn(f"'{path}' has appeared;  following new file")
+            warn(f"'{display_path(path)}' has appeared;  following new file")
         elif isinstance(event, Rotated):
-            warn(f"'{path}' has been replaced;  following new file")
+            warn(f"'{display_path(path)}' has been replaced;  following new file")
         elif isinstance(event, Truncated):
-            warn(f"{path}: file truncated")
+            warn(f"{display_path(path)}: file truncated")

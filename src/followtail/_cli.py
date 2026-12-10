@@ -34,8 +34,9 @@ examples:
 -f follows the file first opened even if it is renamed or deleted (descriptor);
 -F follows the name: after a rename and recreate it reads the old file to its end and
 continues with the new one, and it waits for a missing file to appear. Both detect
-truncation (logrotate copytruncate). Notices go to stderr; exit status 1 on errors,
-130 on Ctrl+C.
+truncation (logrotate copytruncate). Notices go to stderr; usage or unrecovered
+errors return 1, but a retry timeout can return 0 after warnings.
+Ctrl+C returns 130.
 """
 
 
