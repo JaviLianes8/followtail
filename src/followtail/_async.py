@@ -39,10 +39,18 @@ def afollow_events(
     Idle waits use ``sleep`` (default ``asyncio.sleep``), so other tasks keep running.
     When ``stop`` is an ``asyncio.Event`` and ``sleep`` is not given, setting it wakes
     the wait at once. Each poll reads local files directly; reads are short and bounded
-    (at most 1 MiB per file per poll), so they do not need a thread.
+    in the usual case. Draining a file during rotation can take longer.
 
-    >>> async for event in afollow_events(["a.log", "b.log"]):  # doctest: +SKIP
-    ...     print(event)
+    >>> import asyncio
+    >>> from pathlib import Path
+    >>> from tempfile import TemporaryDirectory
+    >>> async def replay(path):
+    ...     return len([event async for event in afollow_events(path, from_start=True, max_idle=1)])
+    >>> with TemporaryDirectory() as work:
+    ...     path = Path(work) / "sample.txt"
+    ...     _ = path.write_bytes(b"one\\ntwo\\n")
+    ...     asyncio.run(replay(path))
+    2
     """
     follower = Follower(
         paths,
@@ -113,8 +121,16 @@ def afollow(
 ) -> AsyncGenerator[str, None]:
     """Async form of :func:`followtail.follow`: yield the text of each new line.
 
-    >>> async for line in afollow("app.log", timeout=30):  # doctest: +SKIP
-    ...     print(line)
+    >>> import asyncio
+    >>> from pathlib import Path
+    >>> from tempfile import TemporaryDirectory
+    >>> async def replay(path):
+    ...     return len([line async for line in afollow(path, from_start=True, max_idle=1)])
+    >>> with TemporaryDirectory() as work:
+    ...     path = Path(work) / "sample.txt"
+    ...     _ = path.write_bytes(b"one\\ntwo\\n")
+    ...     asyncio.run(replay(path))
+    2
     """
     events = afollow_events(
         path,

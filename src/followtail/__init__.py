@@ -9,7 +9,7 @@ from ._follower import Follower
 from ._lastlines import read_last_lines
 from ._pace import StopSignal, SupportsIsSet
 
-__version__ = "0.2.0"
+__version__ = "1.0.0"
 
 __all__ = [
     "DEFAULT_POLL",

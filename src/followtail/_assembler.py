@@ -46,7 +46,8 @@ class Assembler:
     def flush(self) -> None:
         """Queue the buffered fragment, if any, as an incomplete line."""
         if self._buffer:
-            self._queue.append((bytes(self._buffer), False))
+            final = self._cut(self._buffer, final=True)
+            self._queue.append((bytes(final), False))
             self._buffer = bytearray()
 
     def event(self, event: Event) -> None:

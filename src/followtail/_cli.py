@@ -4,16 +4,19 @@ from __future__ import annotations
 
 import argparse
 import codecs
-import errno
 import io
-import os
 import sys
+import threading
 from collections.abc import Sequence
-from typing import NoReturn
+from typing import TYPE_CHECKING, NoReturn, TextIO, cast
+
+if TYPE_CHECKING:
+    from _typeshed import SupportsWrite
 
 from . import _clirun
 from ._cliout import PROG, Printer, warn
 from ._follow import DEFAULT_POLL
+from ._output import OutputError, flush_output, output_status, write_output
 from ._text import check_encoding
 
 __all__ = ["build_parser", "main"]
@@ -31,22 +34,35 @@ examples:
 -f follows the file first opened even if it is renamed or deleted (descriptor);
 -F follows the name: after a rename and recreate it reads the old file to its end and
 continues with the new one, and it waits for a missing file to appear. Both detect
-truncation (logrotate copytruncate). Notices go to stderr; exit status 1 on errors,
-130 on Ctrl+C.
+truncation (logrotate copytruncate). Notices go to stderr; usage or unrecovered
+errors return 1, but a retry timeout can return 0 after warnings.
+Ctrl+C returns 130.
 """
 
 
 class _Parser(argparse.ArgumentParser):
+    def _print_message(self, message: str, file: SupportsWrite[str] | None = None) -> None:
+        if message and file is not None and (file is sys.stdout or file is sys.stderr):
+            write_output(cast(TextIO, file), message)
+            flush_output(cast(TextIO, file))
+        else:
+            super()._print_message(message, file)
+
     def error(self, message: str) -> NoReturn:
+        if sys.stderr is None or sys.stderr.closed:
+            self.exit(1)
         self.print_usage(sys.stderr)
-        self.exit(1, f"{self.prog}: error: {message}\n")
+        category = (
+            "unknown error handler" if message == "unknown error handler" else "invalid arguments"
+        )
+        self.exit(1, f"{self.prog}: {category}; see --help\n")
 
 
 def _count(text: str) -> tuple[bool, int]:
     """Parse ``-n``: ``N`` or ``-N`` for the last N lines, ``+N`` to start at line N."""
     digits = text[1:] if text[:1] in "+-" else text
-    if not digits.isdigit():
-        raise argparse.ArgumentTypeError(f"invalid number of lines: {text!r}")
+    if len(digits) > 1024 or not digits.isascii() or not digits.isdecimal():
+        raise argparse.ArgumentTypeError("invalid number of lines")
     return text.startswith("+"), int(digits)
 
 
@@ -55,8 +71,8 @@ def _seconds(text: str) -> float:
         value = float(text)
     except ValueError:
         value = -1.0
-    if not 0 <= value < float("inf"):
-        raise argparse.ArgumentTypeError(f"invalid number of seconds: {text!r}")
+    if not 0 <= value <= threading.TIMEOUT_MAX:
+        raise argparse.ArgumentTypeError("invalid number of seconds")
     return value
 
 
@@ -118,15 +134,33 @@ def _parse(argv: list[str]) -> argparse.Namespace:
         check_encoding(args.encoding)
         codecs.lookup_error(args.errors)
     except (ValueError, LookupError) as exc:
-        parser.error(str(exc) if isinstance(exc, ValueError) else f"unknown error handler: {exc}")
+        parser.error(str(exc) if isinstance(exc, ValueError) else "unknown error handler")
     return args
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the command line tool and return its exit status (0 ok, 1 on any error)."""
+    if sys.stdout is None or sys.stdout.closed:
+        if sys.stderr is not None and not sys.stderr.closed:
+            try:
+                warn("cannot write output: stdout is unavailable")
+            except OutputError as exc:
+                return output_status(exc)
+        return 1
+    try:
+        try:
+            return _main(argv)
+        except OutputError as exc:
+            return output_status(exc)
+    except OutputError as exc:
+        # A diagnostic can fail while reporting a stdout error.
+        return output_status(exc)
+
+
+def _main(argv: Sequence[str] | None) -> int:
     args = _parse(list(sys.argv[1:] if argv is None else argv))
     for stream in (sys.stdout, sys.stderr):
-        if isinstance(stream, io.TextIOWrapper):
+        if isinstance(stream, io.TextIOWrapper) and not stream.closed:
             stream.reconfigure(errors="backslashreplace")
     printer = Printer(args.verbose or (len(args.files) > 1 and not args.quiet))
     try:
@@ -136,13 +170,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except KeyboardInterrupt:
         return 130
     except OSError as exc:
-        closed = isinstance(exc, BrokenPipeError) or exc.errno in (errno.EPIPE, errno.EINVAL)
-        if closed and exc.filename is None:
-            # The reader closed the pipe (``| head``): stop quietly.
-            devnull = os.open(os.devnull, os.O_WRONLY)
-            os.dup2(devnull, sys.stdout.fileno())
-            return 0
-        warn(f"error: {exc}")
+        warn(f"error: {exc.strerror or 'input unavailable'}")
         return 1
     except (ValueError, UnicodeDecodeError) as exc:
         warn(f"error: {exc}")

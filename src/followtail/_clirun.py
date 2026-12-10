@@ -9,7 +9,7 @@ import time
 from collections.abc import Iterator
 from typing import Literal
 
-from ._cliout import Printer, is_directory, warn
+from ._cliout import Printer, display_path, is_directory, warn
 from ._events import Appeared, Event, Line, Missing, Rotated, Truncated
 from ._follower import Follower
 from ._lastlines import tail_offset
@@ -63,7 +63,8 @@ def print_once(args: argparse.Namespace, printer: Printer) -> int:
             lines = _lines_of(path, from_line, count)
             first = next(lines, None)
         except OSError as exc:
-            warn(f"cannot open '{path}' for reading: {unavailable(exc) or exc.strerror or exc}")
+            detail = unavailable(exc) or exc.strerror or "input unavailable"
+            warn(f"cannot open '{display_path(path)}' for reading: {detail}")
             printer.failed.add(path)
             continue
         printer.header(path)

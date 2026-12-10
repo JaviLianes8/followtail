@@ -3,6 +3,8 @@
 Follow a growing text file like `tail -F`, surviving log rotation, yielding new complete
 lines. Typed, zero dependencies, sync and async, with a command line tool.
 
+The API reads ordinary, seekable files, not stdin or named pipes.
+
 ## Install
 
 ```
@@ -11,37 +13,40 @@ pip install followtail
 
 ## Usage
 
+The first example creates its own sample. The others read an existing `app.log`
+and stop after an idle poll so you can run them at a prompt. Omit `max_idle`
+when you want to keep waiting for more lines.
+
 ```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from followtail import follow
 
-# Blocks forever, printing each new line as the log grows.
-for line in follow("/var/log/app.log"):
-    print(line)
+with TemporaryDirectory() as work:
+    path = Path(work) / "sample.log"
+    path.write_text("starting\nready\n", encoding="utf-8")
+    print(list(follow(path, from_start=True, max_idle=1)))  # ['starting', 'ready']
 ```
 
 `follow` yields a line only once its newline has arrived, so a half written record is
 held until it is complete. It keeps one descriptor open and checks the name on every
-poll, so it survives every rotation style logrotate performs:
+poll. Changes visible at the next poll are handled as follows:
 
 - **create** (rename, then a new file under the name): the old file is read to its
   end first, then the new one from its first byte. Nothing appended just before the
-  rotation is lost.
+  rotation is lost while the old descriptor is still being drained.
 - **copytruncate** (the file is copied, then truncated in place): the shrink is
   detected and reading resumes from the start.
 - **deletion and recreation**: the follower waits for the name to come back, then
   reads the new file from its first byte.
 
 ```python
-# The last 10 lines, then keep following.
-for line in follow("app.log", lines=10):
-    handle(line)
-
-# Stop after a minute, or when another thread sets the event.
 import threading
+from followtail import follow
 
 stop = threading.Event()
-for line in follow("app.log", timeout=60, stop=stop):
-    handle(line)
+for line in follow("app.log", lines=10, timeout=60, stop=stop, max_idle=1):
+    print(line)
 ```
 
 ### Events and several files
@@ -49,12 +54,12 @@ for line in follow("app.log", timeout=60, stop=stop):
 ```python
 from followtail import Line, Rotated, Truncated, follow_events
 
-for event in follow_events(["api.log", "worker.log"], lines=0):
+for event in follow_events(["api.log", "worker.log"], lines=0, max_idle=1):
     match event:
         case Line(path, text):
             print(f"{path}: {text}")
         case Rotated(path) | Truncated(path):
-            print(f"{path} was rotated")
+            print(f"{path} changed")
 ```
 
 Events are `Line`, `Truncated`, `Rotated`, `Missing` and `Appeared`; each carries the
@@ -65,10 +70,15 @@ a fragment: a line cut short by a rotation, a `max_line` cut or `partial="flush"
 ### Async
 
 ```python
+import asyncio
 from followtail import afollow
 
-async for line in afollow("app.log", lines=10):
-    await publish(line)
+
+async def latest():
+    return [line async for line in afollow("app.log", lines=10, max_idle=1)]
+
+
+print(asyncio.run(latest()))
 ```
 
 To release the file promptly when leaving the loop early, wrap it in
@@ -81,9 +91,9 @@ To release the file promptly when leaving the loop early, wrap it in
 ```python
 from followtail import Follower
 
-with Follower("app.log") as follower:
+with Follower("app.log", lines=10) as follower:
     for event in follower.poll():
-        ...
+        print(event)
 ```
 
 ### Options
@@ -119,11 +129,13 @@ followtail -F a.log b.log            several files, with ==> name <== headers
 followtail -F app.log --timeout 60   stop following after a minute
 ```
 
-The options, the output and the notices on stderr follow GNU `tail` (`file
+The CLI supports a subset of GNU options. Put options before or after the group of
+filenames, not between two filenames. Output and notices on stderr follow GNU `tail` (`file
 truncated`, `has been replaced;  following new file`, `has become inaccessible`, `has
 appeared`, directories reported and skipped). A line still being written is shown once
 it has been idle for one interval, as `tail` shows it at once; `--partial wait` prints
-only complete lines. Exit status is 1 on errors, 130 on Ctrl+C; a closed pipe
+only complete lines. Usage or unrecovered errors return 1, and Ctrl+C returns 130. Retrying until
+a timeout can return 0 after warnings. A closed pipe
 (`| head`) ends it quietly.
 
 ## Windows
@@ -140,18 +152,17 @@ that instant may fail once.
 
 ## Why
 
-Tailing a log in Python usually means shelling out to `tail -f` or reaching for
-[`tailer`](https://pypi.org/project/tailer/), which has had no release since 2015,
-and ships no type hints. followtail behaves like GNU `tail -F` (its tests run both on
-the same files and compare the output byte for byte and the notices word for word),
-loses nothing across a create rotation, works the same on Windows, and is
-`mypy --strict` clean.
+Use GNU `tail` when you only need terminal output. Use followtail to receive
+typed rotation and line events in Python without launching a process. The test
+suite compares GNU polling and inotify output against the same append, truncate
+and rename scenarios. Neither tool can reconstruct data lost between polls.
 
-More recipes and the exact semantics: [GUIDE.md](GUIDE.md).
+More recipes and the exact semantics: [Guide](https://github.com/JaviLianes8/followtail/blob/main/GUIDE.md).
+[Changelog](https://github.com/JaviLianes8/followtail/blob/main/CHANGELOG.md).
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/JaviLianes8/followtail/blob/main/LICENSE).
 
 ## Links
 

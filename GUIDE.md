@@ -4,6 +4,7 @@ Exact semantics and recipes. The README has the short version.
 
 ## How a file is followed
 
+Use ordinary, seekable files. Named pipes, devices and sockets are not supported.
 Each followed path keeps one open descriptor and a read position. Every poll:
 
 1. If no descriptor is held, try to open the path. A file that exists when following
@@ -16,8 +17,9 @@ Each followed path keeps one open descriptor and a read position. Every poll:
    directory when following starts raises `IsADirectoryError` at once.
 2. If the file is now shorter than the read position, it was truncated: a pending
    fragment is emitted, `Truncated` is reported and reading restarts at byte 0.
-3. Read what was appended, at most 1 MiB per file per poll, so replaying a huge file
-   never loads it at once (the next poll follows immediately while data is pending).
+3. Read what was appended, at most 1 MiB per file per poll, for normal polling (the next poll follows
+   immediately while data is pending). Draining an old file during rotation is not
+   subject to that budget.
 4. With `by="name"`, check the name. If it now leads to a different file (another
    device and inode pair) the old file is read to its end, its pending fragment is
    emitted, `Rotated` is reported and the new file is read from its first byte. If the
@@ -63,7 +65,8 @@ flushed fragment, the rest of that line arrives as its own `Line`.
 `max_line=N` (N >= 4) caps memory for files that might never contain a newline: longer
 lines are cut into fragments of at most N bytes, never inside a UTF-8 character. A
 carriage return at the very end of the buffer is not counted, so a CRLF is never split
-into an extra empty line. Without `max_line` a long line is buffered in linear time.
+into an extra empty line. A fragment flushed before its LF arrives retains the
+carriage return and still respects the byte cap. Without `max_line` a long line is buffered in linear time.
 
 `follow` and `afollow` yield the text of fragments like any other line; use the event
 iterators when the difference matters.
@@ -79,6 +82,8 @@ do not control, pass `errors="replace"` (the command line default) or
 
 ## Ending the iteration
 
+- `poll` and `timeout`: finite, non-negative durations no greater than the platform
+  wait limit (`threading.TIMEOUT_MAX`).
 - `max_idle=N`: stop after N polls in a row that found nothing.
 - `stop`: a `threading.Event`, an `asyncio.Event` or any callable returning a bool. A
   `threading.Event` is also used for the wait, so setting it wakes the follower at once.
@@ -86,8 +91,8 @@ do not control, pass `errors="replace"` (the command line default) or
   wait is cut short so it never sleeps past the deadline.
 
 On a stop or a timeout one final poll runs, so lines written just before are delivered.
-Breaking out of a `for` loop, or calling `close()` on the generator, releases the
-descriptors. An async generator left early is only finalized later by the event loop;
+Calling `close()` on the generator releases the descriptors. Breaking a loop
+does not close a generator that the caller still references. An async generator left early is only finalized later by the event loop;
 use `async with contextlib.aclosing(afollow(...)) as lines:` to release them at once.
 
 ## Recipes
@@ -95,34 +100,38 @@ use `async with contextlib.aclosing(afollow(...)) as lines:` to release them at 
 ### Wait for a line, with a deadline
 
 ```python
+from contextlib import closing
 from followtail import follow
 
 
 def wait_for(path, needle, seconds):
-    for line in follow(path, timeout=seconds):
-        if needle in line:
-            return line
-    raise TimeoutError(f"{needle!r} not seen in {path} within {seconds}s")
+    with closing(follow(path, from_start=True, timeout=seconds)) as lines:
+        for line in lines:
+            if needle in line:
+                return line
+    raise TimeoutError("no matching line before the deadline")
 ```
 
 ### Follow in a background thread
 
 ```python
-import queue, threading
+import queue
+import threading
 from followtail import follow_events
 
-stop = threading.Event()
-events = queue.Queue()
 
+def snapshot(path):
+    events = queue.Queue()
+    stop = threading.Event()
 
-def run():
-    for event in follow_events("app.log", stop=stop):
-        events.put(event)
+    def read():
+        for event in follow_events(path, from_start=True, max_idle=1, stop=stop):
+            events.put(event)
 
-
-threading.Thread(target=run, daemon=True).start()
-...
-stop.set()
+    worker = threading.Thread(target=read)
+    worker.start()
+    worker.join()
+    return events
 ```
 
 ### Several files in asyncio
@@ -131,10 +140,12 @@ stop.set()
 from followtail import Line, afollow_events
 
 
-async def ship(paths):
-    async for event in afollow_events(paths, lines=0, errors="replace"):
+async def collect(paths):
+    records = []
+    async for event in afollow_events(paths, from_start=True, max_idle=1, errors="replace"):
         if isinstance(event, Line):
-            await send(event.path, event.text)
+            records.append((event.path, event.text))
+    return records
 ```
 
 ### Drive it from your own loop
@@ -142,16 +153,10 @@ async def ship(paths):
 ```python
 from followtail import Follower
 
-follower = Follower("app.log", lines=20)
 
-
-def on_timer():
-    for event in follower.poll():
-        render(event)
-
-
-...
-follower.close()
+def current_events(path):
+    with Follower(path, lines=20) as follower:
+        return follower.poll()
 ```
 
 ### Testing code that follows files
@@ -160,14 +165,35 @@ Inject `sleep` (and `clock` when using `timeout`) to run without real time; a fa
 sleep can append to the file to script what the writer does:
 
 ```python
+from followtail import follow
+
+
 def test_reads_new_lines(tmp_path):
     log = tmp_path / "a.log"
-    log.write_text("")
+    log.write_text("", encoding="utf-8")
+    wrote = False
 
     def sleep(_):
-        log.write_text("hello\n")
+        nonlocal wrote
+        if not wrote:
+            log.write_text("hello\n", encoding="utf-8")
+            wrote = True
 
     assert list(follow(log, max_idle=2, sleep=sleep)) == ["hello"]
+```
+
+## Using the public types
+
+```python
+from threading import Event as ThreadEvent
+from followtail import DEFAULT_POLL, Event, Line, StopSignal, SupportsIsSet
+
+flag: SupportsIsSet = ThreadEvent()
+stop: StopSignal = flag
+record: Event = Line("sample.log", "ready")
+assert DEFAULT_POLL == 0.5
+assert not flag.is_set() and stop is flag
+assert record.text == "ready"
 ```
 
 ## Windows
@@ -212,7 +238,10 @@ follows `app.log` by descriptor.
 - `-n +N` skips the first N - 1 lines present at start; lines appended later are never
   skipped.
 - `--partial flush` (the default here) shows a line still being written once it has
-  been idle for one interval, so the output matches GNU `tail` byte for byte; `--partial
-  wait` prints complete lines only.
-- Exit status: 0, 1 on any error (usage included), 130 on Ctrl+C. A closed output pipe
-  ends the tool quietly with 0.
+  been idle for one interval; `--partial wait` prints complete lines only. Output
+  in the tested GNU polling and inotify scenarios agrees, but followtail reads
+  text rather than copying bytes verbatim. It decodes input and removes the
+  carriage return of a CRLF terminator; GNU `tail` preserves those input bytes.
+- Exit status: 0 on success, 1 on usage or unrecovered errors, 130 on Ctrl+C. A closed
+  output pipe ends quietly with 0. With retry enabled, reaching the timeout can
+  still return 0 after warnings about files that could not be opened.

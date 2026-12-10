@@ -7,6 +7,7 @@ import sys
 from typing import TextIO
 
 from ._events import Appeared, Event, Line, Missing, Rotated, Truncated
+from ._output import flush_output, write_output
 from ._watch import IS_A_DIRECTORY
 
 PROG = "followtail"
@@ -14,7 +15,17 @@ PROG = "followtail"
 
 def warn(message: str) -> None:
     """Print ``followtail: message`` to stderr."""
-    print(f"{PROG}: {message}", file=sys.stderr, flush=True)
+    if sys.stderr is None or sys.stderr.closed:
+        return
+    write_output(sys.stderr, f"{PROG}: {message}\n")
+    flush_output(sys.stderr)
+
+
+def display_path(path: str) -> str:
+    """Keep a diagnostic on one line without printing the tail of a long operand."""
+    prefix = path[:120]
+    excerpt = "".join(char if char.isprintable() else ascii(char)[1:-1] for char in prefix)
+    return excerpt + ("..." if len(path) > len(prefix) else "")
 
 
 def is_directory(path: str) -> bool:
@@ -38,18 +49,18 @@ class Printer:
         if not self._headers or path == self._current:
             return
         gap = "" if self._first else "\n"
-        self._out.write(f"{gap}==> {path} <==\n")
+        write_output(self._out, f"{gap}==> {path} <==\n")
         self._current = path
         self._first = False
 
     def line(self, path: str, text: str, complete: bool = True) -> None:
         """Print one line of ``path``; a fragment is printed without a newline."""
         self.header(path)
-        self._out.write(text + ("\n" if complete else ""))
+        write_output(self._out, text + ("\n" if complete else ""))
 
     def flush(self) -> None:
         """Flush stdout so a reader at the other end of a pipe sees each line."""
-        self._out.flush()
+        flush_output(self._out)
 
     def opened(self, path: str) -> None:
         """Record that ``path`` was read once, so a later loss reads as inaccessible."""
@@ -59,9 +70,9 @@ class Printer:
         """Report a directory operand the way GNU ``tail`` does."""
         self.header(path)
         self.failed.add(path)
-        warn(f"error reading '{path}': {IS_A_DIRECTORY}")
+        warn(f"error reading '{display_path(path)}': {IS_A_DIRECTORY}")
         if following:
-            warn(f"{path}: cannot follow end of this type of file")
+            warn(f"{display_path(path)}: cannot follow end of this type of file")
 
     def event(self, event: Event) -> None:
         """Print a line, or the GNU ``tail`` notice for any other event."""
@@ -74,13 +85,13 @@ class Printer:
             if event.reason == IS_A_DIRECTORY:
                 self.directory(path, following=True)
             elif path in self._opened:
-                warn(f"'{path}' has become inaccessible: {event.reason}")
+                warn(f"'{display_path(path)}' has become inaccessible: {event.reason}")
             else:
-                warn(f"cannot open '{path}' for reading: {event.reason}")
+                warn(f"cannot open '{display_path(path)}' for reading: {event.reason}")
         elif isinstance(event, Appeared):
             self._opened.add(path)
-            warn(f"'{path}' has appeared;  following new file")
+            warn(f"'{display_path(path)}' has appeared;  following new file")
         elif isinstance(event, Rotated):
-            warn(f"'{path}' has been replaced;  following new file")
+            warn(f"'{display_path(path)}' has been replaced;  following new file")
         elif isinstance(event, Truncated):
-            warn(f"{path}: file truncated")
+            warn(f"{display_path(path)}: file truncated")
