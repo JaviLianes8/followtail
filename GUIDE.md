@@ -238,7 +238,9 @@ follows `app.log` by descriptor.
 - `-n +N` skips the first N - 1 lines present at start; lines appended later are never
   skipped.
 - `--partial flush` (the default here) shows a line still being written once it has
-  been idle for one interval, so the output matches GNU `tail` byte for byte; `--partial
-  wait` prints complete lines only.
+  been idle for one interval; `--partial wait` prints complete lines only. Output
+  in the tested GNU polling and inotify scenarios agrees, but followtail reads
+  text rather than copying bytes verbatim. It decodes input and removes the
+  carriage return of a CRLF terminator; GNU `tail` preserves those input bytes.
 - Exit status: 0, 1 on any error (usage included), 130 on Ctrl+C. A closed output pipe
   ends the tool quietly with 0.
