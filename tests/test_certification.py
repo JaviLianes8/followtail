@@ -54,7 +54,8 @@ def test_suffix_and_fragments_match_the_generated_records(tmp_path: Path, seed: 
     path = tmp_path / "records"
     for _ in range(50):
         lines = [
-            "".join(rng.choices("abcé日🔷", k=rng.randrange(24))) for _ in range(rng.randrange(18))
+            "".join(rng.choices("abcÃ©æ—¥ðŸ”·", k=rng.randrange(24)))
+            for _ in range(rng.randrange(18))
         ]
         path.write_bytes(b"".join(line.encode() + rng.choice((b"\n", b"\r\n")) for line in lines))
         n = rng.randrange(20)
@@ -70,3 +71,15 @@ def test_suffix_and_fragments_match_the_generated_records(tmp_path: Path, seed: 
                 actual.append(combined)
                 combined = ""
         assert actual == lines and not combined
+
+
+@pytest.mark.parametrize("data", [b"1234\r", b"12345678\r", "日a\r".encode()])
+def test_final_carriage_return_respects_fragment_budget(tmp_path: Path, data: bytes) -> None:
+    path = tmp_path / "fragment"
+    path.write_bytes(data)
+    with Follower(path, from_start=True, max_line=4) as watcher:
+        events = [*watcher.poll(), *watcher.flush()]
+    assert all(isinstance(e, Line) and not e.complete for e in events)
+    payloads = [e.text.encode() for e in events if isinstance(e, Line)]
+    assert b"".join(payloads) == data
+    assert max(map(len, payloads)) <= 4

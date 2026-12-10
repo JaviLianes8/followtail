@@ -10,7 +10,8 @@ All notable changes to this project are documented here. The format follows
 
 The synchronous and asynchronous iterators, file events, follower and command line
 retain their published names and signatures. Invalid counts and pacing settings
-are rejected before file reads. Poll intervals and timeouts must fit the platform
+are rejected before file reads. An unterminated carriage return is preserved
+without exceeding the byte limit when a fragment is flushed. Poll intervals and timeouts must fit the platform
 wait limit. Argument errors no longer echo rejected values. A closed output reader
 exits quietly; an unrelated write failure exits 1.
 

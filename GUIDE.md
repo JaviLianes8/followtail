@@ -65,7 +65,8 @@ flushed fragment, the rest of that line arrives as its own `Line`.
 `max_line=N` (N >= 4) caps memory for files that might never contain a newline: longer
 lines are cut into fragments of at most N bytes, never inside a UTF-8 character. A
 carriage return at the very end of the buffer is not counted, so a CRLF is never split
-into an extra empty line. Without `max_line` a long line is buffered in linear time.
+into an extra empty line. A fragment flushed before its LF arrives retains the
+carriage return and still respects the byte cap. Without `max_line` a long line is buffered in linear time.
 
 `follow` and `afollow` yield the text of fragments like any other line; use the event
 iterators when the difference matters.
@@ -99,34 +100,35 @@ use `async with contextlib.aclosing(afollow(...)) as lines:` to release them at 
 ### Wait for a line, with a deadline
 
 ```python
+from contextlib import closing
 from followtail import follow
 
-
 def wait_for(path, needle, seconds):
-    for line in follow(path, timeout=seconds):
-        if needle in line:
-            return line
-    raise TimeoutError(f"{needle!r} not seen in {path} within {seconds}s")
+    with closing(follow(path, from_start=True, timeout=seconds)) as lines:
+        for line in lines:
+            if needle in line:
+                return line
+    raise TimeoutError("no matching line before the deadline")
 ```
 
 ### Follow in a background thread
 
 ```python
-import queue, threading
+import queue
+import threading
 from followtail import follow_events
 
-stop = threading.Event()
-events = queue.Queue()
+def snapshot(path):
+    events = queue.Queue()
+    stop = threading.Event()
+    def read():
+        for event in follow_events(path, from_start=True, max_idle=1, stop=stop):
+            events.put(event)
 
-
-def run():
-    for event in follow_events("app.log", stop=stop):
-        events.put(event)
-
-
-threading.Thread(target=run, daemon=True).start()
-...
-stop.set()
+    worker = threading.Thread(target=read)
+    worker.start()
+    worker.join()
+    return events
 ```
 
 ### Several files in asyncio
@@ -134,11 +136,12 @@ stop.set()
 ```python
 from followtail import Line, afollow_events
 
-
-async def ship(paths):
-    async for event in afollow_events(paths, lines=0, errors="replace"):
+async def collect(paths):
+    records = []
+    async for event in afollow_events(paths, from_start=True, max_idle=1, errors="replace"):
         if isinstance(event, Line):
-            await send(event.path, event.text)
+            records.append((event.path, event.text))
+    return records
 ```
 
 ### Drive it from your own loop
@@ -146,16 +149,9 @@ async def ship(paths):
 ```python
 from followtail import Follower
 
-follower = Follower("app.log", lines=20)
-
-
-def on_timer():
-    for event in follower.poll():
-        render(event)
-
-
-...
-follower.close()
+def current_events(path):
+    with Follower(path, lines=20) as follower:
+        return follower.poll()
 ```
 
 ### Testing code that follows files
@@ -164,12 +160,18 @@ Inject `sleep` (and `clock` when using `timeout`) to run without real time; a fa
 sleep can append to the file to script what the writer does:
 
 ```python
+from followtail import follow
+
 def test_reads_new_lines(tmp_path):
     log = tmp_path / "a.log"
-    log.write_text("")
+    log.write_text("", encoding="utf-8")
+    wrote = False
 
     def sleep(_):
-        log.write_text("hello\n")
+        nonlocal wrote
+        if not wrote:
+            log.write_text("hello\n", encoding="utf-8")
+            wrote = True
 
     assert list(follow(log, max_idle=2, sleep=sleep)) == ["hello"]
 ```

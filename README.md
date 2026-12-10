@@ -13,12 +13,19 @@ pip install followtail
 
 ## Usage
 
+The first example creates its own sample. The others read an existing `app.log`
+and stop after an idle poll so you can run them at a prompt. Omit `max_idle`
+when you want to keep waiting for more lines.
+
 ```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from followtail import follow
 
-# Blocks forever, printing each new line as the log grows.
-for line in follow("/var/log/app.log"):
-    print(line)
+with TemporaryDirectory() as work:
+    path = Path(work) / "sample.log"
+    path.write_text("starting\nready\n", encoding="utf-8")
+    print(list(follow(path, from_start=True, max_idle=1)))  # ['starting', 'ready']
 ```
 
 `follow` yields a line only once its newline has arrived, so a half written record is
@@ -34,16 +41,12 @@ poll. Changes visible at the next poll are handled as follows:
   reads the new file from its first byte.
 
 ```python
-# The last 10 lines, then keep following.
-for line in follow("app.log", lines=10):
-    handle(line)
-
-# Stop after a minute, or when another thread sets the event.
 import threading
+from followtail import follow
 
 stop = threading.Event()
-for line in follow("app.log", timeout=60, stop=stop):
-    handle(line)
+for line in follow("app.log", lines=10, timeout=60, stop=stop, max_idle=1):
+    print(line)
 ```
 
 ### Events and several files
@@ -51,12 +54,12 @@ for line in follow("app.log", timeout=60, stop=stop):
 ```python
 from followtail import Line, Rotated, Truncated, follow_events
 
-for event in follow_events(["api.log", "worker.log"], lines=0):
+for event in follow_events(["api.log", "worker.log"], lines=0, max_idle=1):
     match event:
         case Line(path, text):
             print(f"{path}: {text}")
         case Rotated(path) | Truncated(path):
-            print(f"{path} was rotated")
+            print(f"{path} changed")
 ```
 
 Events are `Line`, `Truncated`, `Rotated`, `Missing` and `Appeared`; each carries the
@@ -67,10 +70,13 @@ a fragment: a line cut short by a rotation, a `max_line` cut or `partial="flush"
 ### Async
 
 ```python
+import asyncio
 from followtail import afollow
 
-async for line in afollow("app.log", lines=10):
-    await publish(line)
+async def latest():
+    return [line async for line in afollow("app.log", lines=10, max_idle=1)]
+
+print(asyncio.run(latest()))
 ```
 
 To release the file promptly when leaving the loop early, wrap it in
@@ -83,9 +89,9 @@ To release the file promptly when leaving the loop early, wrap it in
 ```python
 from followtail import Follower
 
-with Follower("app.log") as follower:
+with Follower("app.log", lines=10) as follower:
     for event in follower.poll():
-        ...
+        print(event)
 ```
 
 ### Options
