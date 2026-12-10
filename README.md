@@ -1,5 +1,7 @@
 # followtail
 
+[![Lianes8 Certified](https://lianes8studio.com/certified/lianes8-certified-badge.svg)](https://lianes8studio.com/certified)
+
 Follow a growing text file like `tail -F`, surviving log rotation, yielding new complete
 lines. Typed, zero dependencies, sync and async, with a command line tool.
 
