@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import doctest
 import importlib
 import random
@@ -9,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from followtail import Follower, Line, follow, read_last_lines
+from followtail import Follower, Line, Missing, afollow_events, follow, read_last_lines
 from followtail._cli import main
 
 
@@ -83,3 +84,52 @@ def test_final_carriage_return_respects_fragment_budget(tmp_path: Path, data: by
     payloads = [e.text.encode() for e in events if isinstance(e, Line)]
     assert b"".join(payloads) == data
     assert max(map(len, payloads)) <= 4
+
+
+def test_crlf_removes_only_one_carriage_return(tmp_path: Path) -> None:
+    path = tmp_path / "fixture"
+    path.write_bytes(b"first\r\r\nsecond\r\n")
+    assert read_last_lines(path, 2) == ["first\r", "second"]
+
+
+def test_four_byte_utf8_character_moves_whole_to_next_fragment(tmp_path: Path) -> None:
+    path = tmp_path / "fixture"
+    path.write_bytes(b"x\xf0\x9f\x98\x80\n")
+    with Follower(path, from_start=True, max_line=4) as follower:
+        assert follower.poll() == [
+            Line(str(path), "x", False),
+            Line(str(path), "\U0001f600"),
+        ]
+
+
+def test_missing_operand_does_not_drop_live_operand(tmp_path: Path) -> None:
+    path = tmp_path / "live"
+    absent = tmp_path / "absent"
+    path.write_bytes(b"first\n")
+    with Follower([absent, path], from_start=True, retry=False) as follower:
+        assert follower.poll() == [Missing(str(absent)), Line(str(path), "first")]
+        assert not follower.done
+        with path.open("ab") as writer:
+            writer.write(b"second\n")
+        assert follower.poll() == [Line(str(path), "second")]
+
+
+def test_async_events_yield_valid_lines_before_strict_decode_error(tmp_path: Path) -> None:
+    path = tmp_path / "fixture"
+    path.write_bytes(b"first\nsecond\n\xff\n")
+
+    async def consume() -> list[str]:
+        seen: list[str] = []
+        with pytest.raises(UnicodeDecodeError):
+            async for event in afollow_events(path, from_start=True, max_idle=1, poll=0):
+                if isinstance(event, Line):
+                    seen.append(event.text)
+        return seen
+
+    assert asyncio.run(consume()) == ["first", "second"]
+
+
+def test_text_iterator_yields_byte_limited_fragment(tmp_path: Path) -> None:
+    path = tmp_path / "fixture"
+    path.write_bytes(b"abcdmore\n")
+    assert list(follow(path, from_start=True, max_line=4, max_idle=1, poll=0)) == ["abcd", "more"]
