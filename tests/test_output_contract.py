@@ -85,3 +85,56 @@ def test_real_output_limit_does_not_retry_at_exit(
         run = subprocess.run(argv, cwd=tmp_path, stdout=stream, stderr=subprocess.PIPE, timeout=15)
     assert run.returncode == 1
     assert len(run.stderr.splitlines()) == 1 and b"cannot write output" in run.stderr
+
+
+@pytest.mark.parametrize("mode", ["missing", "--unrecognized"])
+@pytest.mark.parametrize("unbuffered", [False, True])
+def test_closed_stderr_does_not_change_error_exit(
+    tmp_path: Path, mode: str, unbuffered: bool
+) -> None:
+    reader, writer = os.pipe()
+    os.close(reader)
+    try:
+        args = ["fixture"] if mode == "missing" else [mode, "fixture"]
+        argv = [
+            sys.executable,
+            *(["-u"] if unbuffered else []),
+            "-I",
+            "-c",
+            START + EXIT,
+            PKG,
+            *args,
+        ]
+        run = subprocess.run(argv, cwd=tmp_path, stderr=writer, stdout=subprocess.PIPE, timeout=15)
+    finally:
+        os.close(writer)
+    assert (run.returncode, run.stdout) == (1, b"")
+
+
+@pytest.mark.parametrize("closed_wrapper", [False, True])
+@pytest.mark.parametrize(
+    ("stream", "mode"),
+    [
+        ("stdout", "--help"),
+        ("stdout", "--version"),
+        ("stdout", "fixture"),
+        ("stderr", "--unrecognized"),
+        ("stderr", "missing"),
+    ],
+)
+def test_unavailable_stream_does_not_fall_back(
+    tmp_path: Path, closed_wrapper: bool, stream: str, mode: str
+) -> None:
+    (tmp_path / "fixture").write_bytes(b"sample\n")
+    setup = f"sys.{stream}.close();" if closed_wrapper else f"sys.{stream}=None;"
+    args = (
+        [mode, "fixture"]
+        if mode.startswith("--") and mode not in ("--version", "--help")
+        else [mode]
+    )
+    argv = [sys.executable, "-I", "-c", START + setup + EXIT, PKG, *args]
+    run = subprocess.run(argv, cwd=tmp_path, capture_output=True, timeout=15)
+    assert (run.returncode, run.stdout) == (1, b"")
+    assert b"Traceback" not in run.stderr
+    if stream == "stderr":
+        assert run.stderr == b""

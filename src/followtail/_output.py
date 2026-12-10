@@ -40,15 +40,21 @@ def output_status(failure: OutputError) -> int:
         mode = 0
     closed = isinstance(error, BrokenPipeError) or error.errno == errno.EPIPE
     closed |= os.name == "nt" and error.errno == errno.EINVAL and stat.S_ISFIFO(mode)
-    if fd == 1 and stream is sys.stdout and isinstance(stream, io.TextIOWrapper):
+    standard = (fd == 1 and stream is sys.stdout) or (fd == 2 and stream is sys.stderr)
+    if fd is not None and standard and isinstance(stream, io.TextIOWrapper):
         # Buffered text must not retry the failed write when Python shuts down.
         try:
             with open(os.devnull, "wb", buffering=0) as sink:
                 os.dup2(sink.fileno(), fd)
         except OSError:
             pass
+    if stream is sys.stderr:
+        return 1
     if closed:
         return 0
     detail = os.strerror(error.errno) if error.errno else "write failed"
-    print(f"followtail: cannot write output: {detail}", file=sys.stderr, flush=True)
+    if sys.stderr is None or sys.stderr.closed:
+        return 1
+    write_output(sys.stderr, f"followtail: cannot write output: {detail}\n")
+    flush_output(sys.stderr)
     return 1

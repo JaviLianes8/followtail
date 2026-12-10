@@ -15,7 +15,10 @@ PROG = "followtail"
 
 def warn(message: str) -> None:
     """Print ``followtail: message`` to stderr."""
-    print(f"{PROG}: {message}", file=sys.stderr, flush=True)
+    if sys.stderr is None or sys.stderr.closed:
+        return
+    write_output(sys.stderr, f"{PROG}: {message}\n")
+    flush_output(sys.stderr)
 
 
 def is_directory(path: str) -> bool:

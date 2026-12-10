@@ -35,7 +35,7 @@ def test_guide_recipes(tmp_path: Path) -> None:
     path.write_bytes(b"ready\n")
     namespace: dict[str, object] = {}
     blocks = examples("GUIDE.md")
-    assert len(blocks) == 5
+    assert len(blocks) == 6
     for block in blocks:
         exec(compile(block, "GUIDE.md", "exec"), namespace)
     assert (

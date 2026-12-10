@@ -103,6 +103,7 @@ use `async with contextlib.aclosing(afollow(...)) as lines:` to release them at 
 from contextlib import closing
 from followtail import follow
 
+
 def wait_for(path, needle, seconds):
     with closing(follow(path, from_start=True, timeout=seconds)) as lines:
         for line in lines:
@@ -118,9 +119,11 @@ import queue
 import threading
 from followtail import follow_events
 
+
 def snapshot(path):
     events = queue.Queue()
     stop = threading.Event()
+
     def read():
         for event in follow_events(path, from_start=True, max_idle=1, stop=stop):
             events.put(event)
@@ -136,6 +139,7 @@ def snapshot(path):
 ```python
 from followtail import Line, afollow_events
 
+
 async def collect(paths):
     records = []
     async for event in afollow_events(paths, from_start=True, max_idle=1, errors="replace"):
@@ -148,6 +152,7 @@ async def collect(paths):
 
 ```python
 from followtail import Follower
+
 
 def current_events(path):
     with Follower(path, lines=20) as follower:
@@ -162,6 +167,7 @@ sleep can append to the file to script what the writer does:
 ```python
 from followtail import follow
 
+
 def test_reads_new_lines(tmp_path):
     log = tmp_path / "a.log"
     log.write_text("", encoding="utf-8")
@@ -174,6 +180,20 @@ def test_reads_new_lines(tmp_path):
             wrote = True
 
     assert list(follow(log, max_idle=2, sleep=sleep)) == ["hello"]
+```
+
+## Using the public types
+
+```python
+from threading import Event as ThreadEvent
+from followtail import DEFAULT_POLL, Event, Line, StopSignal, SupportsIsSet
+
+flag: SupportsIsSet = ThreadEvent()
+stop: StopSignal = flag
+record: Event = Line("sample.log", "ready")
+assert DEFAULT_POLL == 0.5
+assert not flag.is_set() and stop is flag
+assert record.text == "ready"
 ```
 
 ## Windows

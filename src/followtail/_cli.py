@@ -41,13 +41,15 @@ truncation (logrotate copytruncate). Notices go to stderr; exit status 1 on erro
 
 class _Parser(argparse.ArgumentParser):
     def _print_message(self, message: str, file: SupportsWrite[str] | None = None) -> None:
-        if file is sys.stdout and message:
+        if message and file is not None and (file is sys.stdout or file is sys.stderr):
             write_output(cast(TextIO, file), message)
             flush_output(cast(TextIO, file))
         else:
             super()._print_message(message, file)
 
     def error(self, message: str) -> NoReturn:
+        if sys.stderr is None or sys.stderr.closed:
+            self.exit(1)
         self.print_usage(sys.stderr)
         category = (
             "unknown error handler" if message == "unknown error handler" else "invalid arguments"
@@ -137,12 +139,27 @@ def _parse(argv: list[str]) -> argparse.Namespace:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the command line tool and return its exit status (0 ok, 1 on any error)."""
+    if sys.stdout is None or sys.stdout.closed:
+        if sys.stderr is not None and not sys.stderr.closed:
+            try:
+                warn("cannot write output: stdout is unavailable")
+            except OutputError as exc:
+                return output_status(exc)
+        return 1
     try:
-        args = _parse(list(sys.argv[1:] if argv is None else argv))
+        try:
+            return _main(argv)
+        except OutputError as exc:
+            return output_status(exc)
     except OutputError as exc:
+        # A diagnostic can fail while reporting a stdout error.
         return output_status(exc)
+
+
+def _main(argv: Sequence[str] | None) -> int:
+    args = _parse(list(sys.argv[1:] if argv is None else argv))
     for stream in (sys.stdout, sys.stderr):
-        if isinstance(stream, io.TextIOWrapper):
+        if isinstance(stream, io.TextIOWrapper) and not stream.closed:
             stream.reconfigure(errors="backslashreplace")
     printer = Printer(args.verbose or (len(args.files) > 1 and not args.quiet))
     try:
@@ -151,8 +168,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         printer.flush()
     except KeyboardInterrupt:
         return 130
-    except OutputError as exc:
-        return output_status(exc)
     except OSError as exc:
         warn(f"error: {exc.strerror or 'input unavailable'}")
         return 1

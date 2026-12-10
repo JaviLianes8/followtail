@@ -73,8 +73,10 @@ a fragment: a line cut short by a rotation, a `max_line` cut or `partial="flush"
 import asyncio
 from followtail import afollow
 
+
 async def latest():
     return [line async for line in afollow("app.log", lines=10, max_idle=1)]
+
 
 print(asyncio.run(latest()))
 ```
@@ -127,7 +129,8 @@ followtail -F a.log b.log            several files, with ==> name <== headers
 followtail -F app.log --timeout 60   stop following after a minute
 ```
 
-The options, the output and the notices on stderr follow GNU `tail` (`file
+The CLI supports a subset of GNU options. Put options before or after the group of
+filenames, not between two filenames. Output and notices on stderr follow GNU `tail` (`file
 truncated`, `has been replaced;  following new file`, `has become inaccessible`, `has
 appeared`, directories reported and skipped). A line still being written is shown once
 it has been idle for one interval, as `tail` shows it at once; `--partial wait` prints
